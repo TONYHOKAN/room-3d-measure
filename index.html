@@ -1966,7 +1966,11 @@ function arAddLine(a,b){
 function arPlacePoint(){
   var now=Date.now();
   if(now-ar.lastPlace<700)return;
-  if(!ar.session||!ar.hitUsable||!ar.reticle||!ar.reticle.visible)return;
+  if(!ar.session||!ar.hitUsable||!ar.reticle||!ar.reticle.visible){
+    var why=!ar.session?"AR session 未開":(!ar.hitUsable?"平面偵測未就緒，慢慢移動手機掃地面":"黃圈未貼實平面，移動手機等黃圈出現");
+    var od=$("ovDist"); if(od)od.textContent=why;
+    return;
+  }
   if(ar.points.length>=arSteps.length)return;
   ar.lastPlace=now;
   var pos=new THREE.Vector3().setFromMatrixPosition(ar.reticle.matrix);
@@ -2200,9 +2204,12 @@ $("btnStartAR").addEventListener("click",function(){
     arFail(err);
   });
 });
-$("btnPlace").addEventListener("click",arPlacePoint);
-$("btnOvUndo").addEventListener("click",arUndo);
-$("btnOvCancel").addEventListener("click",function(){
+["btnPlace","btnOvUndo","btnOvCancel"].forEach(function(id){
+  $(id).addEventListener("beforexrselect",function(e){e.preventDefault();});
+});
+$("btnPlace").addEventListener("pointerdown",function(e){e.preventDefault();arPlacePoint();});
+$("btnOvUndo").addEventListener("pointerdown",function(e){e.preventDefault();arUndo();});
+$("btnOvCancel").addEventListener("pointerdown",function(e){e.preventDefault();
   if(ar.session)ar.session.end().catch(function(){});
 });
 
