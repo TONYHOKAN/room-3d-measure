@@ -382,6 +382,7 @@ select{font:inherit;width:100%;min-height:52px;border:1px solid var(--line);bord
   <div class="ov-bottom">
     <button type="button" id="btnOvUndo">復原</button>
     <button type="button" id="btnPlace">定呢一點</button>
+     <button type="button" id="btnFinishFloor" style="display:none">完成地面</button>
     <button type="button" id="btnOvCancel">結束</button>
   </div>
 </div>
@@ -475,6 +476,7 @@ var dims={L:400,W:300,H:270};           /* cm */
 var sourceLabel="示範尺寸（未量度）";
 var sourceMeasured=false;
 var resultOverride={areaM2:null,perimCm:null};
+var roomPoly=null; /* [[x,z] cm centred] for non-rectangular rooms */
 var support={secure:null,xr:null,ar:null,hit:null,cam:null};
 /* AR diagnostics: distinguish (a) device/ARCore not supporting immersive-ar
    from (b) the embedding page (iframe Permissions Policy) blocking it. */
@@ -868,6 +870,7 @@ function setDims(L,W,H,label,measured,override){
   sourceLabel=label; sourceMeasured=!!measured;
   resultOverride={areaM2:(override&&override.areaM2!=null)?override.areaM2:null,
                   perimCm:(override&&override.perimCm!=null)?override.perimCm:null};
+  roomPoly=(override&&override.poly&&override.poly.length>=3)?override.poly:null;
   ["inL","fixL"].forEach(function(id){$(id).value=Math.round(dims.L);});
   ["inW","fixW"].forEach(function(id){$(id).value=Math.round(dims.W);});
   ["inH","fixH"].forEach(function(id){$(id).value=Math.round(dims.H);});
@@ -1133,6 +1136,64 @@ function roomCorners(){
     E:[-L/2,H/2,-W/2],F:[L/2,H/2,-W/2],G:[L/2,H/2,W/2],H:[-L/2,H/2,W/2]
   };
 }
+function drawPolyRoom(ctx,w,h,forExport,pal){
+  var H=dims.H,n=roomPoly.length,i;
+  var floor3=roomPoly.map(function(q){return [q[0],-H/2,q[1]];});
+  var top3=roomPoly.map(function(q){return [q[0],H/2,q[1]];});
+  var all=floor3.concat(top3);
+  var raw=all.map(function(q){return project(q,view.yaw,view.pitch);});
+  var minX=1e9,maxX=-1e9,minY=1e9,maxY=-1e9;
+  raw.forEach(function(q){minX=Math.min(minX,q[0]);maxX=Math.max(maxX,q[0]);
+    minY=Math.min(minY,q[1]);maxY=Math.max(maxY,q[1]);});
+  var pad=forExport?90:56;
+  var scale=Math.min((w-pad*2)/Math.max(1,maxX-minX),(h-pad*2)/Math.max(1,maxY-minY))*view.zoom;
+  var cx=w/2-(minX+maxX)/2*scale, cy=h/2-(minY+maxY)/2*scale+(forExport?24:0);
+  function P(idx){return [raw[idx][0]*scale+cx,raw[idx][1]*scale+cy,raw[idx][2]];}
+  function poly(pts,fill){ctx.beginPath();
+    pts.forEach(function(q,idx){if(idx===0)ctx.moveTo(q[0],q[1]);else ctx.lineTo(q[0],q[1]);});
+    ctx.closePath();ctx.fillStyle=fill;ctx.fill();}
+  function line(a,b,style,width){ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);
+    ctx.strokeStyle=style;ctx.lineWidth=width||2;ctx.stroke();}
+  var faces=[{idx:floor3.map(function(_,k){return k;}),fill:pal.floor}];
+  for(i=0;i<n;i++){
+    var k2=(i+1)%n;
+    faces.push({idx:[i,k2,n+k2,n+i],fill:i%2?pal.wall2:pal.wall});
+  }
+  faces.forEach(function(f){f.depth=f.idx.reduce(function(sum,k){return sum+raw[k][2];},0)/f.idx.length;});
+  faces.sort(function(a,b){return a.depth-b.depth;});
+  faces.forEach(function(f){poly(f.idx.map(P),f.fill);});
+  for(i=0;i<n;i++){
+    var m=(i+1)%n;
+    line(P(i),P(m),pal.edge,2.4); line(P(n+i),P(n+m),pal.edge,2.4); line(P(i),P(n+i),pal.edge,2);
+  }
+  for(i=0;i<2*n;i++){var q=P(i);ctx.beginPath();ctx.arc(q[0],q[1],3.4,0,Math.PI*2);
+    ctx.fillStyle=pal.labelBg;ctx.fill();}
+  function labelAt(a,b,text){
+    var mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2;
+    ctx.font="700 "+(forExport?25:14)+"px 'Noto Sans TC','PingFang HK',system-ui,sans-serif";
+    var tw=ctx.measureText(text).width,ph=forExport?40:26,pw=tw+(forExport?30:18);
+    mx=clamp(mx,pw/2+4,Math.max(pw/2+4,w-pw/2-4));
+    my=clamp(my,ph/2+4,Math.max(ph/2+4,h-ph/2-4));
+    ctx.beginPath();
+    var rx=mx-pw/2,ry=my-ph/2,rr=ph/2;
+    ctx.moveTo(rx+rr,ry);ctx.lineTo(rx+pw-rr,ry);ctx.arc(rx+pw-rr,ry+rr,rr,-Math.PI/2,Math.PI/2);
+    ctx.lineTo(rx+rr,ry+ph);ctx.arc(rx+rr,ry+rr,rr,Math.PI/2,Math.PI*1.5);ctx.closePath();
+    ctx.fillStyle=pal.labelBg;ctx.fill();ctx.fillStyle=pal.labelInk;
+    ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(text,mx,my+1);
+  }
+  var areaM2=resultOverride.areaM2!=null?resultOverride.areaM2:(dims.L/100)*(dims.W/100);
+  labelAt(P(0),P(n),n+" 角｜面積 "+areaM2.toFixed(2)+" m²");
+  labelAt(P(1%n),P(n+(1%n)),"高 "+fmtBoth(dims.H));
+  if(forExport){
+    ctx.textAlign="left";ctx.textBaseline="alphabetic";ctx.fillStyle=pal.title;
+    ctx.font="800 40px 'Noto Sans TC','PingFang HK',system-ui,sans-serif";
+    ctx.fillText("房間 3D 圖",48,64);
+    ctx.font="400 26px 'Noto Sans TC','PingFang HK',system-ui,sans-serif";
+    ctx.fillStyle=pal.sub;
+    ctx.fillText(sourceLabel+"｜面積 "+areaM2.toFixed(2)+" m²（"+(areaM2/3.305785).toFixed(2)+" 坪）",48,104);
+    ctx.fillText("買大型傢俬前請用捲尺複核關鍵尺寸",48,h-36);
+  }
+}
 function drawRoomTo(ctx,w,h,forExport){
   var dark=!forExport&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;
   var pal=forExport?{
@@ -1143,6 +1204,7 @@ function drawRoomTo(ctx,w,h,forExport){
     edge:"#eaf3f8",grid:"rgba(70,45,15,.45)",labelBg:"#f5b301",labelInk:"#231a00",title:"#ffffff",sub:"#c7d6e0"
   };
   ctx.fillStyle=pal.bg; ctx.fillRect(0,0,w,h);
+  if(roomPoly&&roomPoly.length>=3){drawPolyRoom(ctx,w,h,forExport,pal);return;}
   var c=roomCorners();
   var names=["A","B","C","D","E","F","G","H"];
   var raw={},i;
@@ -1896,7 +1958,7 @@ var arSteps=[
 ];
 var ar={session:null,renderer:null,scene:null,camera:null,reticle:null,
         hitSource:null,refSpace:null,refType:"",configLabel:"",hitUsable:false,
-        points:[],meshes:[],lines:[],lastPlace:0,ending:false};
+        points:[],meshes:[],lines:[],lastPlace:0,ending:false,phase:"floor"};
 function arMsg(text,kind){
   var m=$("arMsg"); m.textContent=text||"";
   m.className="msg"+(text?" show "+(kind||"info"):"");
@@ -1912,9 +1974,9 @@ function updateARUI(){
   var n=ar.points.length;
   var banner=$("arStep");
   if(ar.session){
-    banner.innerHTML=n<arSteps.length
-      ?"<span class='step-no'>第 "+(n+1)+" / "+arSteps.length+" 點</span> — "+arSteps[n]
-      :"<span class='step-no'>完成</span> — 計緊尺寸…";
+    banner.innerHTML=ar.phase==="height"
+      ?"<span class='step-no'>量高度</span> — 抬高鏡頭，撳牆頂／天花邊"
+      :"<span class='step-no'>地面角 "+(n+1)+"</span> — 順序撳晒所有地面角（最少 3 點，唔規則房撳多啲），夠就撳「完成地面」";
   }else if(n===0){
     banner.innerHTML="<span class='step-no'>準備</span> — 撳下面按鈕開 AR 鏡頭，慢慢移動手機掃描地面，等黃色圓圈貼實地面先撳點。";
   }
@@ -1922,7 +1984,7 @@ function updateARUI(){
   var list=$("arPointsList"); list.innerHTML="";
   ar.points.forEach(function(p,i){
     var li=document.createElement("li");
-    li.textContent=(i<4?("地面角 "+(i+1)):"牆頂（高度點）")+" 已落點";
+    li.textContent=((ar.phase==="height"&&i===ar.points.length-1&&ar.ending)?"牆頂（高度點）":("地面角 "+(i+1)))+" 已落點";
     if(i>0){
       var s=document.createElement("span"); s.className="dist";
       s.textContent=" — 距上一點 "+fmtBoth(dists[i-1]);
@@ -1932,12 +1994,16 @@ function updateARUI(){
   });
   $("ovStep").textContent=!ar.hitUsable&&ar.session
     ?"AR 已開，但平面偵測（hit-test）不可用，量唔到。撳「結束」改用角度量度模式。"
-    :(n<arSteps.length?("第 "+(n+1)+" / "+arSteps.length+" 點："+arSteps[n]):"完成，計緊尺寸…");
+    :(ar.phase==="height"?"最後一點：抬高鏡頭撳牆頂／天花邊量高度"
+      :("地面角 "+(n+1)+"（已落 "+n+" 點"+(n>=3?"，夠就撳「完成地面」":"")+"）"));
+  var bf=$("btnFinishFloor");
+  if(bf){bf.style.display=(ar.session&&ar.phase==="floor"&&n>=3)?"":"none";
+    bf.textContent="完成地面（"+n+"角）";}
   $("ovDist").textContent=dists.length?("上一段距離："+fmtBoth(dists[dists.length-1]))
     :"黃圈貼實角位先撳「定呢一點」";
 }
 function arClearPoints(){
-  ar.points=[];
+  ar.points=[]; ar.phase="floor"; ar.ending=false;
   if(ar.scene){
     ar.meshes.concat(ar.lines).forEach(function(m){ar.scene.remove(m);});
   }
@@ -1947,6 +2013,13 @@ function arClearPoints(){
 $("btnARUndo").addEventListener("click",function(){arUndo();});
 $("btnARReset").addEventListener("click",function(){arClearPoints();arMsg("");});
 function arUndo(){
+  if(ar.phase==="height"&&!ar.ending){
+    ar.phase="floor";
+    ar.lines.forEach(function(l){if(ar.scene)ar.scene.remove(l);});
+    ar.lines=[];
+    for(var j=1;j<ar.points.length;j++)arAddLine(ar.points[j-1],ar.points[j]);
+    updateARUI(); return;
+  }
   if(!ar.points.length)return;
   ar.points.pop();
   var mesh=ar.meshes.pop(); if(mesh&&ar.scene)ar.scene.remove(mesh);
@@ -1954,7 +2027,6 @@ function arUndo(){
   ar.lines.forEach(function(l){if(ar.scene)ar.scene.remove(l);});
   ar.lines=[];
   for(var i=1;i<ar.points.length;i++)arAddLine(ar.points[i-1],ar.points[i]);
-  if(ar.points.length===4)arAddLine(ar.points[3],ar.points[0]);
   updateARUI();
 }
 function arAddLine(a,b){
@@ -1971,21 +2043,19 @@ function arPlacePoint(){
     var od=$("ovDist"); if(od)od.textContent=why;
     return;
   }
-  if(ar.points.length>=arSteps.length)return;
   ar.lastPlace=now;
   var pos=new THREE.Vector3().setFromMatrixPosition(ar.reticle.matrix);
   ar.points.push(pos);
-  var isTop=ar.points.length===5;
+  var isTop=ar.phase==="height";
   var sphere=new THREE.Mesh(
     new THREE.SphereGeometry(0.025,20,16),
     new THREE.MeshBasicMaterial({color:isTop?0xf472b6:0xf5b301})
   );
   sphere.position.copy(pos);
   ar.scene.add(sphere); ar.meshes.push(sphere);
-  if(ar.points.length>1)arAddLine(ar.points[ar.points.length-2],pos);
-  if(ar.points.length===4)arAddLine(ar.points[3],ar.points[0]);
+  if(ar.points.length>1&&!isTop)arAddLine(ar.points[ar.points.length-2],pos);
   updateARUI();
-  if(ar.points.length===arSteps.length){
+  if(isTop){
     computeAR();
     ar.ending=true;
     setTimeout(function(){if(ar.session)ar.session.end().catch(function(){});},900);
@@ -1993,18 +2063,36 @@ function arPlacePoint(){
 }
 function computeAR(){
   var p=ar.points;
-  function d(a,b){return a.distanceTo(b)*100;} /* cm */
-  var e1=d(p[0],p[1]),e2=d(p[1],p[2]),e3=d(p[2],p[3]),e4=d(p[3],p[0]);
-  var floorY=(p[0].y+p[1].y+p[2].y+p[3].y)/4;
-  var H=Math.abs(p[4].y-floorY)*100;
-  var L=(e1+e3)/2,W=(e2+e4)/2;
+  var floor=p.slice(0,p.length-1), top=p[p.length-1];
+  function d(a,b){return Math.hypot(a.x-b.x,a.z-b.z)*100;} /* cm, horizontal */
+  var edges=[],perim=0,k;
+  for(k=0;k<floor.length;k++){
+    var e=d(floor[k],floor[(k+1)%floor.length]); edges.push(e); perim+=e;
+  }
+  var twice=0;
+  for(k=0;k<floor.length;k++){
+    var a=floor[k],b=floor[(k+1)%floor.length];
+    twice+=a.x*b.z-b.x*a.z;
+  }
+  var areaM2=Math.abs(twice)/2;
+  var xs=floor.map(function(q){return q.x;}),zs=floor.map(function(q){return q.z;});
+  var L=(Math.max.apply(null,xs)-Math.min.apply(null,xs))*100;
+  var W=(Math.max.apply(null,zs)-Math.min.apply(null,zs))*100;
   if(W>L){var t=L;L=W;W=t;}
-  setDims(L,W,H,"AR 量度（WebXR hit-test）",true);
+  var floorY=floor.reduce(function(sum,q){return sum+q.y;},0)/floor.length;
+  var H=Math.abs(top.y-floorY)*100;
+  var cx=(Math.max.apply(null,xs)+Math.min.apply(null,xs))/2;
+  var cz=(Math.max.apply(null,zs)+Math.min.apply(null,zs))/2;
+  var poly=floor.map(function(q){return [(q.x-cx)*100,(q.z-cz)*100];});
+  setDims(L,W,H,"AR 量度（WebXR hit-test，"+floor.length+" 角）",true,
+    {areaM2:areaM2,perimCm:perim,poly:poly});
   var warn="";
-  if(Math.min(e1,e2,e3,e4)<30)warn="\n注意：有邊短過 30cm，可能撳錯角，建議重掃一次。";
+  if(Math.min.apply(null,edges)<20)warn="\n注意：有邊短過 20cm，可能撳錯角，建議重掃一次。";
   if(H<120||H>500)warn+="\n注意：高度 "+fmtBoth(H)+" 唔太合理，可能牆頂點撳錯位置。";
-  arMsg("AR 量度完成：長 "+fmtBoth(dims.L)+"、闊 "+fmtBoth(dims.W)+"、高 "+fmtBoth(dims.H)+"。\n"+
-    "四邊："+[e1,e2,e3,e4].map(function(v){return Math.round(v)+"cm";}).join(" / ")+"。"+warn+
+  arMsg("AR 量度完成（"+floor.length+" 個地面角）：面積 "+areaM2.toFixed(2)+" m²（"+
+    (areaM2/3.305785).toFixed(2)+" 坪）、周界 "+fmtBoth(perim)+"、高 "+fmtBoth(H)+
+    "。\n最長 "+fmtBoth(L)+" × 最闊 "+fmtBoth(W)+"（外框尺寸）。\n各邊："+
+    edges.map(function(v){return Math.round(v)+"cm";}).join(" / ")+"。"+warn+
     "\n買大型傢俬前請用捲尺複核關鍵尺寸。","ok");
 }
 function arCleanup(){
@@ -2016,7 +2104,7 @@ function arCleanup(){
   if(ar.points.length===arSteps.length){
     $("resultPanel").scrollIntoView({behavior:"smooth",block:"start"});
   }else if(ar.points.length>0){
-    arMsg("AR 已結束，未撳齊 5 點，今次落點唔會保留（每次 AR 嘅座標原點唔同）。重新開啟再掃過。","info");
+    arMsg("AR 已結束，未完成量度，今次落點唔會保留（每次 AR 嘅座標原點唔同）。重新開啟再掃過。","info");
     arClearPoints();
   }
   updateARUI();
@@ -2204,11 +2292,17 @@ $("btnStartAR").addEventListener("click",function(){
     arFail(err);
   });
 });
-["btnPlace","btnOvUndo","btnOvCancel"].forEach(function(id){
+["btnPlace","btnOvUndo","btnOvCancel","btnFinishFloor"].forEach(function(id){
   $(id).addEventListener("beforexrselect",function(e){e.preventDefault();});
 });
 $("btnPlace").addEventListener("pointerdown",function(e){e.preventDefault();arPlacePoint();});
 $("btnOvUndo").addEventListener("pointerdown",function(e){e.preventDefault();arUndo();});
+$("btnFinishFloor").addEventListener("pointerdown",function(e){e.preventDefault();
+  if(ar.phase!=="floor"||ar.points.length<3)return;
+  ar.phase="height";
+  arAddLine(ar.points[ar.points.length-1],ar.points[0]);
+  updateARUI();
+});
 $("btnOvCancel").addEventListener("pointerdown",function(e){e.preventDefault();
   if(ar.session)ar.session.end().catch(function(){});
 });
