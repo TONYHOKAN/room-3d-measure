@@ -372,18 +372,36 @@ select{font:inherit;width:100%;min-height:52px;border:1px solid var(--line);bord
   </section>
 </main>
 
+
+ <section class="panel" id="panel-home" aria-labelledby="homeH">
+  <h2 id="homeH">全屋量度（一次行勻）</h2>
+  <p class="small">由大門開始開 AR，逐間房順序撳晒地面角，撳「完成呢間」揀房名，再行去下一間；高度全屋量一次共用，走廊玄關當一間房計入。全部量完返大門起點撳「返大門校正」睇漂移偏差。每完成一間即存入手機，中途斷咗重開會先叫你對返大門錨點接續（對錨點時面向同第一次開始時相同方向）。</p>
+  <button type="button" class="btn-primary" id="btnStartHome" style="margin-top:10px">開啟全屋 AR 量度</button>
+  <div class="msg" id="homeMsg" role="status"></div>
+  <canvas id="homePlan" width="900" height="700" style="width:100%;height:auto;border-radius:12px;margin-top:12px;background:#16242f"></canvas>
+  <div id="homeTotals" class="small" style="margin-top:10px"></div>
+  <ol class="points" id="homeRooms"></ol>
+  <div class="btn-row">
+    <button type="button" id="btnHomePng">匯出平面圖 PNG</button>
+    <button type="button" id="btnHomeCopy">複製全屋摘要</button>
+    <button type="button" id="btnHomeClear">清除全屋數據</button>
+  </div>
+  <p class="small">面積口徑：各房淨面積加總唔包牆身厚度；全屋外框估算係用最外圍尺寸計，兩個數都同登記（權狀）面積唔係同一回事。買大型傢俬前請用捲尺複核。</p>
+ </section>
 <div id="arOverlay" aria-hidden="true">
   <div class="ov-top">
     <div class="ov-step" id="ovStep">準備掃描…</div>
     <div class="ov-dist" id="ovDist"></div>
     
   </div>
-  <div class="ov-reticle" aria-hidden="true"></div>
+  <div id="ovNames" style="display:none;flex-wrap:wrap;gap:8px;justify-content:center;pointer-events:auto;padding:0 6px"></div>
+   <div class="ov-reticle" aria-hidden="true"></div>
   <div class="ov-bottom">
     <button type="button" id="btnOvUndo">復原</button>
     <button type="button" id="btnPlace">定呢一點</button>
      <button type="button" id="btnFinishFloor" style="display:none">完成地面</button>
-    <button type="button" id="btnOvCancel">結束</button>
+    <button type="button" id="btnHomeCheck" style="display:none">返大門校正</button>
+     <button type="button" id="btnOvCancel">結束</button>
   </div>
 </div>
 <div id="toast" role="status"></div>
@@ -1958,7 +1976,7 @@ var arSteps=[
 ];
 var ar={session:null,renderer:null,scene:null,camera:null,reticle:null,
         hitSource:null,refSpace:null,refType:"",configLabel:"",hitUsable:false,
-        points:[],meshes:[],lines:[],lastPlace:0,ending:false,phase:"floor"};
+        points:[],meshes:[],lines:[],lastPlace:0,ending:false,phase:"floor",home:false};
 function arMsg(text,kind){
   var m=$("arMsg"); m.textContent=text||"";
   m.className="msg"+(text?" show "+(kind||"info"):"");
@@ -1994,16 +2012,19 @@ function updateARUI(){
   });
   $("ovStep").textContent=!ar.hitUsable&&ar.session
     ?"AR 已開，但平面偵測（hit-test）不可用，量唔到。撳「結束」改用角度量度模式。"
-    :(ar.phase==="height"?"最後一點：抬高鏡頭撳牆頂／天花邊量高度"
-      :("地面角 "+(n+1)+"（已落 "+n+" 點"+(n>=3?"，夠就撳「完成地面」":"")+"）"));
+    :(ar.home?homeStepText(n)
+      :(ar.phase==="height"?"最後一點：抬高鏡頭撳牆頂／天花邊量高度"
+      :("地面角 "+(n+1)+"（已落 "+n+" 點"+(n>=3?"，夠就撳「完成地面」":"")+"）")));
+  var hc=$("btnHomeCheck");
+  if(hc)hc.style.display=(ar.home&&ar.session&&ar.phase==="floor"&&n===0&&homeData.rooms.length&&homeData.anchor)?"":"none";
   var bf=$("btnFinishFloor");
   if(bf){bf.style.display=(ar.session&&ar.phase==="floor"&&n>=3)?"":"none";
-    bf.textContent="完成地面（"+n+"角）";}
+    bf.textContent=ar.home?("完成呢間（"+n+"角）"):("完成地面（"+n+"角）");}
   $("ovDist").textContent=dists.length?("上一段距離："+fmtBoth(dists[dists.length-1]))
     :"黃圈貼實角位先撳「定呢一點」";
 }
 function arClearPoints(){
-  ar.points=[]; ar.phase="floor"; ar.ending=false;
+  ar.points=[]; if(!ar.home)ar.phase="floor"; ar.ending=false;
   if(ar.scene){
     ar.meshes.concat(ar.lines).forEach(function(m){ar.scene.remove(m);});
   }
@@ -2013,6 +2034,7 @@ function arClearPoints(){
 $("btnARUndo").addEventListener("click",function(){arUndo();});
 $("btnARReset").addEventListener("click",function(){arClearPoints();arMsg("");});
 function arUndo(){
+  if(ar.home&&ar.phase!=="floor")return;
   if(ar.phase==="height"&&!ar.ending){
     ar.phase="floor";
     ar.lines.forEach(function(l){if(ar.scene)ar.scene.remove(l);});
@@ -2045,6 +2067,7 @@ function arPlacePoint(){
   }
   ar.lastPlace=now;
   var pos=new THREE.Vector3().setFromMatrixPosition(ar.reticle.matrix);
+  if(ar.home){homePlace(pos);return;}
   ar.points.push(pos);
   var isTop=ar.phase==="height";
   var sphere=new THREE.Mesh(
@@ -2101,7 +2124,8 @@ function arCleanup(){
   $("arOverlay").setAttribute("aria-hidden","true");
   $("btnStartAR").disabled=false;
   if(ar.renderer)ar.renderer.setAnimationLoop(null);
-  if(ar.points.length===arSteps.length){
+  if(ar.home){ar.home=false;homeSessionEnded();}
+  else if(ar.points.length===arSteps.length){
     $("resultPanel").scrollIntoView({behavior:"smooth",block:"start"});
   }else if(ar.points.length>0){
     arMsg("AR 已結束，未完成量度，今次落點唔會保留（每次 AR 嘅座標原點唔同）。重新開啟再掃過。","info");
@@ -2131,7 +2155,11 @@ function arFail(err){
   renderARDiag();
   arCleanup();
 }
+var homePending=false;
+$("btnStartHome").addEventListener("click",function(){homePending=true;$("btnStartAR").click();});
 $("btnStartAR").addEventListener("click",function(){
+  ar.home=homePending; homePending=false;
+  if(ar.home)homeBegin();
   arMsg("");
   arDiag={attempts:[],configUsed:"",enabledFeatures:null,refAttempts:[],
     refSpaceUsed:"",hitTest:"未試",hitErrorName:"",hitErrorMessage:"",
@@ -2292,12 +2320,13 @@ $("btnStartAR").addEventListener("click",function(){
     arFail(err);
   });
 });
-["btnPlace","btnOvUndo","btnOvCancel","btnFinishFloor"].forEach(function(id){
+["btnPlace","btnOvUndo","btnOvCancel","btnFinishFloor","btnHomeCheck"].forEach(function(id){
   $(id).addEventListener("beforexrselect",function(e){e.preventDefault();});
 });
 $("btnPlace").addEventListener("pointerdown",function(e){e.preventDefault();arPlacePoint();});
 $("btnOvUndo").addEventListener("pointerdown",function(e){e.preventDefault();arUndo();});
 $("btnFinishFloor").addEventListener("pointerdown",function(e){e.preventDefault();
+  if(ar.home){homeFinishRoom();return;}
   if(ar.phase!=="floor"||ar.points.length<3)return;
   ar.phase="height";
   arAddLine(ar.points[ar.points.length-1],ar.points[0]);
@@ -2306,6 +2335,202 @@ $("btnFinishFloor").addEventListener("pointerdown",function(e){e.preventDefault(
 $("btnOvCancel").addEventListener("pointerdown",function(e){e.preventDefault();
   if(ar.session)ar.session.end().catch(function(){});
 });
+
+
+/* ---------- whole-home mode ---------- */
+var HOME_KEY="room3d-home-v1";
+var homeData={rooms:[],heightCm:null,anchor:null,deviationCm:null};
+try{var _h=JSON.parse(localStorage.getItem(HOME_KEY)||"null");if(_h&&_h.rooms)homeData=_h;}catch(e){}
+var homeOffset={x:0,z:0};
+var ROOM_NAMES=["玄關","客廳","飯廳","主臥","睡房2","睡房3","廚房","浴室1","浴室2","走廊","陽台","書房","其他"];
+var ROOM_COLORS=["#f5b301","#2dd4bf","#f472b6","#60a5fa","#a3e635","#fb923c","#c084fc","#f87171","#38bdf8","#facc15","#4ade80","#e879f9","#94a3b8"];
+function homeSave(){try{localStorage.setItem(HOME_KEY,JSON.stringify(homeData));}catch(e){}}
+function homeMsg(t,k){var m=$("homeMsg");m.textContent=t||"";m.className="msg"+(t?" show "+(k||"info"):"");}
+function homeBegin(){
+  homeOffset={x:0,z:0};
+  ar.phase=(homeData.rooms.length&&homeData.anchor)?"anchor":"floor";
+}
+function homeStepText(n){
+  if(ar.phase==="anchor")return "接續量度：面向同第一次開始時相同方向，黃圈對準大門錨點（第一間房第一個角）撳「定呢一點」";
+  if(ar.phase==="name")return "揀呢間房嘅名";
+  if(ar.phase==="height")return "量全屋高度：抬高鏡頭撳牆頂／天花邊";
+  if(ar.phase==="check")return "校正：黃圈對準大門起點（第一間房第一個角）撳「定呢一點」";
+  return "第 "+(homeData.rooms.length+1)+" 間房・地面角 "+(n+1)+"（已落 "+n+" 點"+(n>=3?"，夠就撳「完成呢間」":"")+"）";
+}
+function homeMarker(pos,color){
+  var m=new THREE.Mesh(new THREE.SphereGeometry(0.025,20,16),
+    new THREE.MeshBasicMaterial({color:color||0xf5b301}));
+  m.position.copy(pos);ar.scene.add(m);ar.meshes.push(m);
+}
+function homePlace(pos){
+  if(ar.phase==="name")return;
+  if(ar.phase==="anchor"){
+    homeOffset={x:homeData.anchor[0]-pos.x,z:homeData.anchor[1]-pos.z};
+    ar.phase="floor";homeMarker(pos,0x2dd4bf);updateARUI();
+    $("ovDist").textContent="已對錨點，繼續量下一間房";
+    return;
+  }
+  if(ar.phase==="check"){
+    var dx=(pos.x+homeOffset.x)-homeData.anchor[0];
+    var dz=(pos.z+homeOffset.z)-homeData.anchor[1];
+    homeData.deviationCm=Math.round(Math.hypot(dx,dz)*100);
+    homeSave();ar.phase="floor";homeMarker(pos,0xf472b6);updateARUI();renderHome();
+    $("ovDist").textContent="漂移偏差："+homeData.deviationCm+"cm"+(homeData.deviationCm>20?"（偏大，尾段房間建議重測）":"（可接受）");
+    return;
+  }
+  if(ar.phase==="height"){
+    var fy=ar.points.length?ar.points.reduce(function(s,q){return s+q.y;},0)/ar.points.length:pos.y-2.7;
+    homeData.heightCm=Math.round(Math.abs(pos.y-fy)*100);
+    homeSave();homeMarker(pos,0xf472b6);
+    homeClearCurrent();ar.phase="floor";updateARUI();renderHome();
+    $("ovDist").textContent="全屋高度 "+homeData.heightCm+"cm，繼續下一間房";
+    return;
+  }
+  /* floor point */
+  if(!homeData.anchor&&homeData.rooms.length===0&&ar.points.length===0){
+    homeData.anchor=[pos.x,pos.z];homeSave();
+  }
+  ar.points.push(pos);homeMarker(pos);
+  if(ar.points.length>1)arAddLine(ar.points[ar.points.length-2],pos);
+  updateARUI();
+}
+function homeClearCurrent(){
+  ar.points=[];
+  if(ar.scene)ar.meshes.concat(ar.lines).forEach(function(m){ar.scene.remove(m);});
+  ar.meshes=[];ar.lines=[];
+}
+function homeFinishRoom(){
+  if(ar.phase!=="floor"||ar.points.length<3)return;
+  ar.phase="name";
+  var box=$("ovNames");box.innerHTML="";box.style.display="flex";
+  ROOM_NAMES.forEach(function(name){
+    var b=document.createElement("button");b.type="button";b.textContent=name;
+    b.style.cssText="min-height:48px;padding:0 18px;border-radius:999px;background:rgba(10,18,26,.88);color:#fff;border:1px solid rgba(255,255,255,.4);font-size:1rem;font-weight:700";
+    b.addEventListener("beforexrselect",function(e){e.preventDefault();});
+    b.addEventListener("pointerdown",function(e){e.preventDefault();homeSaveRoom(name);});
+    box.appendChild(b);
+  });
+  updateARUI();
+}
+function homeSaveRoom(name){
+  $("ovNames").style.display="none";
+  var pts=ar.points.map(function(q){return [q.x+homeOffset.x,q.z+homeOffset.z];});
+  var twice=0,perim=0,k;
+  for(k=0;k<pts.length;k++){
+    var a=pts[k],b=pts[(k+1)%pts.length];
+    twice+=a[0]*b[1]-b[0]*a[1];perim+=Math.hypot(b[0]-a[0],b[1]-a[1]);
+  }
+  homeData.rooms.push({name:name,pts:pts,areaM2:Math.abs(twice)/2,perimM:perim});
+  homeSave();renderHome();
+  if(!homeData.heightCm){ar.phase="height";updateARUI();
+    $("ovDist").textContent=name+" 已存。量埋全屋高度先";}
+  else{homeClearCurrent();ar.phase="floor";updateARUI();
+    $("ovDist").textContent=name+" 已存（"+homeData.rooms.length+" 間），繼續下一間，量晒撳「結束」";}
+}
+function homeSessionEnded(){
+  $("ovNames").style.display="none";
+  renderHome();
+  if(homeData.rooms.length){
+    homeMsg("全屋量度已存 "+homeData.rooms.length+" 間房。"+homeSummaryText(),"ok");
+    $("panel-home").scrollIntoView({behavior:"smooth",block:"start"});
+  }
+}
+function homeBounds(){
+  var xs=[],zs=[];
+  homeData.rooms.forEach(function(r){r.pts.forEach(function(q){xs.push(q[0]);zs.push(q[1]);});});
+  if(!xs.length)return null;
+  return {minX:Math.min.apply(null,xs),maxX:Math.max.apply(null,xs),
+          minZ:Math.min.apply(null,zs),maxZ:Math.max.apply(null,zs)};
+}
+function homeSummaryText(){
+  var net=homeData.rooms.reduce(function(s,r){return s+r.areaM2;},0);
+  var b=homeBounds();
+  var outer=b?(b.maxX-b.minX)*(b.maxZ-b.minZ):0;
+  var lines=homeData.rooms.map(function(r){
+    return r.name+"："+r.areaM2.toFixed(2)+" m²（"+(r.areaM2/3.305785).toFixed(2)+" 坪）";});
+  lines.push("各房淨面積加總："+net.toFixed(2)+" m²（"+(net/3.305785).toFixed(2)+" 坪）");
+  lines.push("全屋外框估算："+outer.toFixed(2)+" m²（"+(outer/3.305785).toFixed(2)+" 坪）");
+  if(homeData.heightCm)lines.push("樓高："+homeData.heightCm+"cm");
+  if(homeData.deviationCm!=null)lines.push("大門校正偏差："+homeData.deviationCm+"cm");
+  return lines.join("\n");
+}
+function renderHome(){
+  var list=$("homeRooms");if(!list)return;list.innerHTML="";
+  homeData.rooms.forEach(function(r,idx){
+    var li=document.createElement("li");
+    var sel=document.createElement("select");
+    ROOM_NAMES.forEach(function(n){var o=document.createElement("option");o.value=n;o.textContent=n;
+      if(n===r.name)o.selected=true;sel.appendChild(o);});
+    sel.addEventListener("change",function(){r.name=sel.value;homeSave();renderHome();});
+    li.appendChild(sel);
+    var sp=document.createElement("span");
+    sp.textContent=" "+r.areaM2.toFixed(2)+" m²（"+(r.areaM2/3.305785).toFixed(2)+" 坪）・"+r.pts.length+" 角・周界 "+r.perimM.toFixed(2)+"m ";
+    li.appendChild(sp);
+    var del=document.createElement("button");del.type="button";del.textContent="刪除";
+    del.addEventListener("click",function(){
+      homeData.rooms.splice(idx,1);
+      if(!homeData.rooms.length){homeData.anchor=null;homeData.deviationCm=null;}
+      homeSave();renderHome();});
+    li.appendChild(del);list.appendChild(li);
+  });
+  $("homeTotals").textContent=homeData.rooms.length?homeSummaryText():"未有全屋數據。";
+  drawHomePlan();
+}
+function drawHomePlan(){
+  var cv=$("homePlan");if(!cv)return;
+  var ctx=cv.getContext("2d"),w=cv.width,h=cv.height;
+  ctx.fillStyle="#16242f";ctx.fillRect(0,0,w,h);
+  var b=homeBounds();
+  ctx.fillStyle="#fff";ctx.font="800 30px 'Noto Sans TC',system-ui,sans-serif";
+  ctx.textAlign="left";ctx.fillText("全屋平面圖",28,44);
+  if(!b){ctx.font="400 22px system-ui,sans-serif";ctx.fillStyle="#c7d6e0";
+    ctx.fillText("量完第一間房之後，平面圖會喺呢度出現。",28,90);return;}
+  var pad=60,scale=Math.min((w-pad*2)/Math.max(.1,b.maxX-b.minX),(h-pad*2-40)/Math.max(.1,b.maxZ-b.minZ));
+  function X(x){return pad+(x-b.minX)*scale;}
+  function Y(z){return pad+40+(z-b.minZ)*scale;}
+  homeData.rooms.forEach(function(r,idx){
+    ctx.beginPath();
+    r.pts.forEach(function(q,k){if(k===0)ctx.moveTo(X(q[0]),Y(q[1]));else ctx.lineTo(X(q[0]),Y(q[1]));});
+    ctx.closePath();
+    ctx.fillStyle=ROOM_COLORS[idx%ROOM_COLORS.length]+"55";ctx.fill();
+    ctx.strokeStyle=ROOM_COLORS[idx%ROOM_COLORS.length];ctx.lineWidth=3;ctx.stroke();
+    var cx=r.pts.reduce(function(s,q){return s+q[0];},0)/r.pts.length;
+    var cz=r.pts.reduce(function(s,q){return s+q[1];},0)/r.pts.length;
+    ctx.fillStyle="#fff";ctx.textAlign="center";
+    ctx.font="800 24px 'Noto Sans TC',system-ui,sans-serif";
+    ctx.fillText(r.name,X(cx),Y(cz)-4);
+    ctx.font="400 20px system-ui,sans-serif";ctx.fillStyle="#c7d6e0";
+    ctx.fillText(r.areaM2.toFixed(2)+" m²",X(cx),Y(cz)+24);
+    ctx.font="400 16px system-ui,sans-serif";
+    r.pts.forEach(function(q,k){
+      var q2=r.pts[(k+1)%r.pts.length];
+      var len=Math.hypot(q2[0]-q[0],q2[1]-q[1]);
+      if(len>=0.5)ctx.fillText(len.toFixed(2)+"m",X((q[0]+q2[0])/2),Y((q[1]+q2[1])/2));
+    });
+  });
+  if(homeData.anchor){
+    ctx.beginPath();ctx.arc(X(homeData.anchor[0]),Y(homeData.anchor[1]),7,0,Math.PI*2);
+    ctx.fillStyle="#f472b6";ctx.fill();
+    ctx.fillStyle="#fff";ctx.font="700 18px 'Noto Sans TC',system-ui,sans-serif";
+    ctx.fillText("大門錨點",X(homeData.anchor[0]),Y(homeData.anchor[1])-14);
+  }
+}
+$("btnHomeCheck").addEventListener("pointerdown",function(e){e.preventDefault();
+  if(!ar.home||ar.phase!=="floor"||ar.points.length)return;
+  ar.phase="check";updateARUI();});
+$("btnHomeClear").addEventListener("click",function(){
+  homeData={rooms:[],heightCm:null,anchor:null,deviationCm:null};
+  homeSave();renderHome();homeMsg("全屋數據已清除。","info");});
+$("btnHomeCopy").addEventListener("click",function(){
+  var t="全屋量度摘要\n"+homeSummaryText()+"\n（淨面積唔包牆身，同登記面積唔係同一回事；買大型傢俬前請用捲尺複核）";
+  if(navigator.clipboard)navigator.clipboard.writeText(t).then(function(){homeMsg("已複製全屋摘要。","ok");});
+});
+$("btnHomePng").addEventListener("click",function(){
+  drawHomePlan();
+  var a=document.createElement("a");
+  a.download="全屋平面圖.png";a.href=$("homePlan").toDataURL("image/png");a.click();
+});
+renderHome();
 
 /* ---------- init ---------- */
 updateResults();
