@@ -151,11 +151,11 @@ select{font:inherit;width:100%;min-height:52px;border:1px solid var(--line);bord
 
 /* AR DOM overlay */
 #arOverlay{display:none}
-#arOverlay.active{display:flex;position:fixed;inset:0;z-index:50;flex-direction:column;justify-content:space-between;pointer-events:none;padding:calc(env(safe-area-inset-top,0px) + 16px) 16px calc(max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) + 16px)}
-#arOverlay .ov-top{background:rgba(10,18,26,.82);color:#fff;border-radius:14px;padding:12px 16px;text-align:center}
-#arOverlay .ov-step{font-size:1.1rem;font-weight:800}
+#arOverlay.active{display:flex;position:fixed;inset:0;z-index:50;flex-direction:column;justify-content:space-between;pointer-events:none;padding:calc(env(safe-area-inset-top,0px) + 12px) 14px calc(max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) + 84px)}
+#arOverlay .ov-top{background:rgba(10,18,26,.78);color:#fff;border-radius:999px;padding:8px 18px;text-align:center;align-self:center;max-width:92vw}
+#arOverlay .ov-step{font-size:1rem;font-weight:800}
 #arOverlay .ov-dist{color:#f5b301;font-weight:700;min-height:1.4em}
-#arOverlay .ov-reticle{align-self:center;width:56px;height:56px;border:3px solid #f5b301;border-radius:50%;position:relative;opacity:.95}
+#arOverlay .ov-reticle{align-self:center;width:10px;height:10px;background:#f5b301;border:2px solid rgba(255,255,255,.9);border-radius:50%;position:relative;opacity:.95}
 #arOverlay .ov-reticle::after{content:"";position:absolute;left:50%;top:50%;width:8px;height:8px;margin:-4px;background:#f5b301;border-radius:50%}
 #arOverlay .ov-bottom{display:flex;gap:10px;pointer-events:auto}
 #arOverlay .ov-bottom button{flex:1;min-height:60px;font-size:1.02rem;background:rgba(10,18,26,.85);color:#fff;border-color:rgba(255,255,255,.35)}
@@ -172,7 +172,7 @@ select{font:inherit;width:100%;min-height:52px;border:1px solid var(--line);bord
 
   <section class="panel" aria-labelledby="supH">
     <h2 id="supH">第一步：支援測試</h2>
-    <p class="small">開 app 即自動測試。AR 要喺 Chrome、加 ARCore 支援裝置先開到；app 內置瀏覽器通常開唔到 WebXR，唔代表部機冇 AR 能力。喺呢度預設用「角度量度」模式。方向感應器要撳測試掣先開始聆聽，測試結果可以截圖回報。<strong>如果用 share link 開，鏡頭同 AR 開唔到多數係頁面權限封鎖：撳右上角「…」→「裝置權限」，將「相機」同「空間追蹤」改為允許（麥克風、地點唔需要），再重新整理頁面。</strong></p>
+    <p class="small">開 app 即自動測試。AR 要喺 Chrome、加 ARCore 支援裝置先開到；app 內置瀏覽器通常開唔到 WebXR，唔代表部機冇 AR 能力。喺呢度預設用「角度量度」模式。方向感應器要撳測試掣先開始聆聽，測試結果可以截圖回報。<strong>請用 Chrome 開呢頁（tonyhokan.github.io/room-3d-measure）；Muse share link 嘅 iframe 會封鎖相機同空間追蹤權限，開唔到鏡頭同 AR。</strong></p>
     <div class="sup-grid">
       <div class="sup-item"><span class="name">安全連線<span class="hint">secure context（HTTPS）</span></span><span class="pill" id="supSecure">測試中…</span></div>
       <div class="sup-item"><span class="name">WebXR<span class="hint">navigator.xr</span></span><span class="pill" id="supXR">測試中…</span></div>
@@ -376,7 +376,7 @@ select{font:inherit;width:100%;min-height:52px;border:1px solid var(--line);bord
   <div class="ov-top">
     <div class="ov-step" id="ovStep">準備掃描…</div>
     <div class="ov-dist" id="ovDist"></div>
-    <div class="small" style="color:#c7d6e0">慢慢移動手機，等黃圈貼實平面，再撳「定呢一點」或者輕觸畫面</div>
+    
   </div>
   <div class="ov-reticle" aria-hidden="true"></div>
   <div class="ov-bottom">
@@ -1934,7 +1934,7 @@ function updateARUI(){
     ?"AR 已開，但平面偵測（hit-test）不可用，量唔到。撳「結束」改用角度量度模式。"
     :(n<arSteps.length?("第 "+(n+1)+" / "+arSteps.length+" 點："+arSteps[n]):"完成，計緊尺寸…");
   $("ovDist").textContent=dists.length?("上一段距離："+fmtBoth(dists[dists.length-1]))
-    :(ar.configLabel?("Configuration："+ar.configLabel+"｜reference space："+(ar.refType||"…")):"");
+    :"黃圈貼實角位先撳「定呢一點」";
 }
 function arClearPoints(){
   ar.points=[];
