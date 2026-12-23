@@ -899,7 +899,8 @@ function waitForVideoFrame(video,timeoutMs){
 /* CAMERA_HELPER_END */
 
 function setDims(L,W,H,label,measured,override){
-  dims.L=clamp(L,50,3000); dims.W=clamp(W,50,3000); dims.H=clamp(H,50,1000);
+  var minCm=(label&&label.indexOf("物件")===0)?5:50;
+  dims.L=clamp(L,minCm,3000); dims.W=clamp(W,minCm,3000); dims.H=clamp(H,minCm,1000);
   sourceLabel=label; sourceMeasured=!!measured;
   resultOverride={areaM2:(override&&override.areaM2!=null)?override.areaM2:null,
                   perimCm:(override&&override.perimCm!=null)?override.perimCm:null};
@@ -1306,7 +1307,7 @@ function drawRoomTo(ctx,w,h,forExport){
   label("B","C","闊 "+fmtBoth(dims.W),forExport?34:20);
   label("B","F","高 "+fmtBoth(dims.H),0);
   if(forExport){
-    var areaM2=(dims.L/100)*(dims.W/100);
+    var areaM2=resultOverride.areaM2!=null?resultOverride.areaM2:(dims.L/100)*(dims.W/100);
     ctx.textAlign="left"; ctx.textBaseline="alphabetic";
     ctx.fillStyle=pal.title;
     ctx.font="800 40px 'Noto Sans TC','PingFang HK',system-ui,sans-serif";
@@ -2006,13 +2007,6 @@ function fb(ok,times){
 }
 
 /* ---------- AR mode (WebXR immersive-ar + hit-test) ---------- */
-var arSteps=[
-  "撳地面角 1",
-  "撳地面角 2",
-  "撳地面角 3",
-  "撳地面角 4",
-  "抬高鏡頭，撳牆頂／天花邊量高度"
-];
 var ar={session:null,renderer:null,scene:null,camera:null,reticle:null,
         hitSource:null,refSpace:null,refType:"",configLabel:"",hitUsable:false,
         points:[],meshes:[],lines:[],lastPlace:0,ending:false,phase:"floor",home:false,obj:false};
@@ -2074,6 +2068,7 @@ function arClearPoints(){
 $("btnARUndo").addEventListener("click",function(){arUndo();});
 $("btnARReset").addEventListener("click",function(){arClearPoints();arMsg("");});
 function arUndo(){
+  if(ar.ending)return;
   if((ar.home||ar.obj)&&ar.phase!=="floor")return;
   if(ar.phase==="height"&&!ar.ending){
     ar.phase="floor";
@@ -2098,6 +2093,7 @@ function arAddLine(a,b){
   ar.scene.add(line); ar.lines.push(line);
 }
 function arPlacePoint(){
+  if(ar.ending)return;
   var now=Date.now();
   if(now-ar.lastPlace<700)return;
   if(!ar.session||!ar.hitUsable||!ar.reticle||!ar.reticle.visible){
@@ -2162,14 +2158,16 @@ function computeAR(){
     "\n買大型傢俬前請用捲尺複核關鍵尺寸。","ok");
 }
 function arCleanup(){
+  var completed=ar.ending&&ar.phase==="height";
   ar.session=null; ar.hitSource=null; ar.refSpace=null; ar.hitUsable=false; ar.ending=false;
+  if(ar.reticle)ar.reticle.visible=false;
   $("arOverlay").classList.remove("active");
   $("arOverlay").setAttribute("aria-hidden","true");
   $("btnStartAR").disabled=false;
   if(ar.renderer)ar.renderer.setAnimationLoop(null);
   if(ar.obj){ar.obj=false;objSessionEnded();}
   else if(ar.home){ar.home=false;homeSessionEnded();}
-  else if(ar.points.length===arSteps.length){
+  else if(completed){
     $("resultPanel").scrollIntoView({behavior:"smooth",block:"start"});
   }else if(ar.points.length>0){
     arMsg("AR 已結束，未完成量度，今次落點唔會保留（每次 AR 嘅座標原點唔同）。重新開啟再掃過。","info");
@@ -2200,8 +2198,8 @@ function arFail(err){
   arCleanup();
 }
 var homePending=false,objPending=false;
-$("btnStartObj").addEventListener("click",function(){objPending=true;$("btnStartAR").click();});
-$("btnStartHome").addEventListener("click",function(){homePending=true;$("btnStartAR").click();});
+$("btnStartObj").addEventListener("click",function(){if($("btnStartAR").disabled)return;objPending=true;$("btnStartAR").click();});
+$("btnStartHome").addEventListener("click",function(){if($("btnStartAR").disabled)return;homePending=true;$("btnStartAR").click();});
 $("btnStartAR").addEventListener("click",function(){
   ar.home=homePending; homePending=false;
   ar.obj=objPending; objPending=false;
@@ -2388,7 +2386,14 @@ $("btnOvCancel").addEventListener("pointerdown",function(e){e.preventDefault();
 /* ---------- whole-home mode ---------- */
 var HOME_KEY="room3d-home-v1";
 var homeData={rooms:[],heightCm:null,anchor:null,deviationCm:null};
-try{var _h=JSON.parse(localStorage.getItem(HOME_KEY)||"null");if(_h&&_h.rooms)homeData=_h;}catch(e){}
+try{var _h=JSON.parse(localStorage.getItem(HOME_KEY)||"null");
+if(_h&&Array.isArray(_h.rooms))homeData={
+  rooms:_h.rooms.filter(function(r){return r&&Array.isArray(r.pts)&&r.pts.length>=3&&
+    r.pts.every(function(q){return Array.isArray(q)&&Number.isFinite(q[0])&&Number.isFinite(q[1]);})&&
+    Number.isFinite(r.areaM2)&&Number.isFinite(r.perimM);}),
+  heightCm:(Number.isFinite(_h.heightCm)&&_h.heightCm>0)?_h.heightCm:null,
+  anchor:(Array.isArray(_h.anchor)&&Number.isFinite(_h.anchor[0])&&Number.isFinite(_h.anchor[1]))?_h.anchor:null,
+  deviationCm:Number.isFinite(_h.deviationCm)?_h.deviationCm:null};}catch(e){}
 var homeOffset={x:0,z:0};
 var ROOM_NAMES=["玄關","客廳","飯廳","主臥","睡房2","睡房3","廚房","浴室1","浴室2","走廊","陽台","書房","其他"];
 var ROOM_COLORS=["#f5b301","#2dd4bf","#f472b6","#60a5fa","#a3e635","#fb923c","#c084fc","#f87171","#38bdf8","#facc15","#4ade80","#e879f9","#94a3b8"];
@@ -2435,7 +2440,7 @@ function homePlace(pos){
     return;
   }
   /* floor point */
-  if(!homeData.anchor&&homeData.rooms.length===0&&ar.points.length===0){
+  if(homeData.rooms.length===0&&ar.points.length===0){
     homeData.anchor=[pos.x,pos.z];homeSave();
   }
   ar.points.push(pos);homeMarker(pos);
@@ -2585,7 +2590,8 @@ renderHome();
 var OBJ_KEY="room3d-objects-v1";
 var objData=[];
 try{var _o=JSON.parse(localStorage.getItem(OBJ_KEY)||"[]");
-if(Array.isArray(_o))objData=_o.filter(function(o){return o&&isFinite(o.L)&&isFinite(o.W)&&isFinite(o.H)&&o.L>0&&o.W>0;});}catch(e){}
+if(Array.isArray(_o))objData=_o.filter(function(o){return o&&isFinite(o.L)&&isFinite(o.W)&&Number.isFinite(o.H)&&o.L>0&&o.W>0&&
+  Number.isFinite(o.areaM2)&&Number.isFinite(o.volM3);});}catch(e){}
 function objSave(){try{localStorage.setItem(OBJ_KEY,JSON.stringify(objData));}catch(e){}}
 function objMsg(t,k){var m=$("objMsg");m.textContent=t||"";m.className="msg"+(t?" show "+(k||"info"):"");}
 function objStepText(n){
