@@ -395,6 +395,17 @@ select{font:inherit;width:100%;min-height:52px;border:1px solid var(--line);bord
   </div>
   <p class="small">面積口徑：各房淨面積加總唔包牆身厚度；全屋外框估算係用最外圍尺寸計，兩個數都同登記（權狀）面積唔係同一回事。買大型傢俬前請用捲尺複核。</p>
  </section>
+<section class="panel" id="panel-ruler" aria-labelledby="rulerH">
+  <h2 id="rulerH">AR 尺（自己量邊）</h2>
+  <p class="small">開 AR 後黃圈對準起點撳一點，再對準終點撳一點，即刻出嗰段距離。可以連續量多段，每段自動入清單，你自己計邊長。撳「結束」返嚟睇清單。</p>
+  <button type="button" class="btn-primary" id="btnStartRuler" style="margin-top:10px">開啟 AR 尺</button>
+  <div class="msg" id="rulerMsg" role="status"></div>
+  <ol class="points" id="rulerList"></ol>
+  <div class="row" style="margin-top:10px">
+    <button type="button" id="btnRulerCopy">複製全部距離</button>
+    <button type="button" id="btnRulerClear">清除清單</button>
+  </div>
+ </section>
 <section class="panel" id="panel-obj" aria-labelledby="objH">
   <h2 id="objH">物件量度（傢俬／大件）</h2>
   <p class="small">開 AR 後順序撳物件底面角（最少 3 點：左前、右前、右後；唔規則形狀撳多點圍 footprint），撳「完成底面」再抬高鏡頭撳物件頂部量高。長闊用底面外框計，高度偵測弱啲，誤差大過長闊；細物件用相片模式加 A4 校準仲準。</p>
@@ -2009,7 +2020,7 @@ function fb(ok,times){
 /* ---------- AR mode (WebXR immersive-ar + hit-test) ---------- */
 var ar={session:null,renderer:null,scene:null,camera:null,reticle:null,
         hitSource:null,refSpace:null,refType:"",configLabel:"",hitUsable:false,
-        points:[],meshes:[],lines:[],lastPlace:0,ending:false,phase:"floor",home:false,obj:false};
+        points:[],meshes:[],lines:[],lastPlace:0,ending:false,phase:"floor",home:false,obj:false,ruler:false};
 function arMsg(text,kind){
   var m=$("arMsg"); m.textContent=text||"";
   m.className="msg"+(text?" show "+(kind||"info"):"");
@@ -2045,10 +2056,11 @@ function updateARUI(){
   });
   $("ovStep").textContent=!ar.hitUsable&&ar.session
     ?"AR 已開，但平面偵測（hit-test）不可用，量唔到。撳「結束」改用角度量度模式。"
-    :(ar.obj?objStepText(n)
+    :(ar.ruler?rulerStepText(n)
+      :(ar.obj?objStepText(n)
       :(ar.home?homeStepText(n)
       :(ar.phase==="height"?"最後一點：抬高鏡頭撳牆頂／天花邊量高度"
-      :("地面角 "+(n+1)+"（已落 "+n+" 點"+(n>=3?"，夠就撳「完成地面」":"")+"）"))));
+      :("地面角 "+(n+1)+"（已落 "+n+" 點"+(n>=3?"，夠就撳「完成地面」":"")+"）")))));
   var hc=$("btnHomeCheck");
   if(hc)hc.style.display=(ar.home&&ar.session&&ar.phase==="floor"&&n===0&&homeData.rooms.length&&homeData.anchor)?"":"none";
   var bf=$("btnFinishFloor");
@@ -2058,7 +2070,7 @@ function updateARUI(){
     :"黃圈貼實角位先撳「定呢一點」";
 }
 function arClearPoints(){
-  ar.points=[]; if(!ar.home&&!ar.obj)ar.phase="floor"; ar.ending=false;
+  ar.points=[]; if(!ar.home&&!ar.obj&&!ar.ruler)ar.phase="floor"; ar.ending=false;
   if(ar.scene){
     ar.meshes.concat(ar.lines).forEach(function(m){ar.scene.remove(m);});
   }
@@ -2079,6 +2091,7 @@ function arUndo(){
   }
   if(!ar.points.length)return;
   ar.points.pop();
+  if(ar.ruler&&rulerSegs.length>=ar.points.length&&rulerSegs.length){rulerSegs.pop();rulerSave();renderRuler();}
   var mesh=ar.meshes.pop(); if(mesh&&ar.scene)ar.scene.remove(mesh);
   /* rebuild lines */
   ar.lines.forEach(function(l){if(ar.scene)ar.scene.remove(l);});
@@ -2110,6 +2123,7 @@ function arPlacePoint(){
     ar.lastHitPos.clone();
   if(ar.home){if(ar.phase!=="name")fb(true);homePlace(pos);return;}
   if(ar.obj){fb(true);objPlace(pos);return;}
+  if(ar.ruler){fb(true);rulerPlace(pos);return;}
   ar.points.push(pos);
   fb(true);
   var isTop=ar.phase==="height";
@@ -2169,7 +2183,8 @@ function arCleanup(){
   $("arOverlay").setAttribute("aria-hidden","true");
   $("btnStartAR").disabled=false;
   if(ar.renderer)ar.renderer.setAnimationLoop(null);
-  if(ar.obj){ar.obj=false;objSessionEnded();}
+  if(ar.ruler){ar.ruler=false;rulerSessionEnded();}
+  else if(ar.obj){ar.obj=false;objSessionEnded();}
   else if(ar.home){ar.home=false;homeSessionEnded();}
   else if(completed){
     $("resultPanel").scrollIntoView({behavior:"smooth",block:"start"});
@@ -2201,13 +2216,16 @@ function arFail(err){
   renderARDiag();
   arCleanup();
 }
-var homePending=false,objPending=false;
+var homePending=false,objPending=false,rulerPending=false;
+$("btnStartRuler").addEventListener("click",function(){if($("btnStartAR").disabled)return;rulerPending=true;$("btnStartAR").click();});
 $("btnStartObj").addEventListener("click",function(){if($("btnStartAR").disabled)return;objPending=true;$("btnStartAR").click();});
 $("btnStartHome").addEventListener("click",function(){if($("btnStartAR").disabled)return;homePending=true;$("btnStartAR").click();});
 $("btnStartAR").addEventListener("click",function(){
   ar.home=homePending; homePending=false;
   ar.obj=objPending; objPending=false;
   if(ar.obj)ar.phase="floor";
+  ar.ruler=rulerPending; rulerPending=false;
+  if(ar.ruler)ar.phase="ruler";
   if(ar.home)homeBegin();
   arMsg("");
   arDiag={attempts:[],configUsed:"",enabledFeatures:null,refAttempts:[],
@@ -2672,6 +2690,62 @@ function renderObj(){
   });
 }
 renderObj();
+
+
+/* ---------- AR ruler mode ---------- */
+var RULER_KEY="room3d-ruler-v1";
+var rulerSegs=[];
+try{var _r=JSON.parse(localStorage.getItem(RULER_KEY)||"[]");
+if(Array.isArray(_r))rulerSegs=_r.filter(function(x){return x&&Number.isFinite(x.cm)&&x.cm>0;});}catch(e){}
+function rulerSave(){try{localStorage.setItem(RULER_KEY,JSON.stringify(rulerSegs));}catch(e){}}
+function rulerMsg(t,k){var m=$("rulerMsg");m.textContent=t||"";m.className="msg"+(t?" show "+(k||"info"):"");}
+function rulerStepText(n){
+  if(n===0)return "黃圈對準起點，撳「定呢一點」";
+  var last=rulerSegs.length?("上一段 "+fmtBoth(rulerSegs[rulerSegs.length-1].cm)+"。"):"";
+  return last+"黃圈對準下一點繼續量，撳「結束」睇清單";
+}
+function rulerPlace(pos){
+  ar.points.push(pos);homeMarker(pos);
+  if(ar.points.length>1){
+    var a=ar.points[ar.points.length-2];
+    arAddLine(a,pos);
+    var cm=a.distanceTo(pos)*100;
+    rulerSegs.push({cm:Math.round(cm*10)/10});
+    rulerSave();renderRuler();
+  }
+  updateARUI();
+}
+function rulerSessionEnded(){
+  renderRuler();
+  if(rulerSegs.length){
+    rulerMsg("共 "+rulerSegs.length+" 段："+rulerSegs.map(function(x,i){
+      return "第"+(i+1)+"段 "+fmtBoth(x.cm);}).join("、")+"。","ok");
+    $("panel-ruler").scrollIntoView({behavior:"smooth",block:"start"});
+  }
+}
+function renderRuler(){
+  var list=$("rulerList");if(!list)return;list.innerHTML="";
+  rulerSegs.forEach(function(x,idx){
+    var li=document.createElement("li");
+    li.textContent="第 "+(idx+1)+" 段："+fmtBoth(x.cm)+" ";
+    var del=document.createElement("button");del.type="button";del.textContent="刪除";
+    del.addEventListener("click",function(){rulerSegs.splice(idx,1);rulerSave();renderRuler();});
+    li.appendChild(del);list.appendChild(li);
+  });
+}
+$("btnRulerClear").addEventListener("click",function(){
+  rulerSegs=[];rulerSave();renderRuler();rulerMsg("清單已清除。","info");});
+$("btnRulerCopy").addEventListener("click",function(){
+  if(!rulerSegs.length){rulerMsg("未有距離記錄。","err");return;}
+  var text=rulerSegs.map(function(x,i){
+    return "第"+(i+1)+"段 "+fmtBoth(x.cm);}).join("\n");
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(function(){
+      rulerMsg("已複製，貼去邊度都得。","ok");},function(){
+      rulerMsg(text,"info");});
+  }else rulerMsg(text,"info");
+});
+renderRuler();
 
 /* ---------- init ---------- */
 updateResults();
