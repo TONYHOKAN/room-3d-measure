@@ -154,6 +154,13 @@ select{font:inherit;width:100%;min-height:52px;border:1px solid var(--line);bord
 #arOverlay.active{display:flex;position:fixed;inset:0;z-index:50;flex-direction:column;justify-content:space-between;pointer-events:none;padding:calc(env(safe-area-inset-top,0px) + 12px) 14px calc(max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) + 84px)}
 #arOverlay .ov-top{background:rgba(10,18,26,.78);color:#fff;border-radius:999px;padding:8px 18px;text-align:center;align-self:center;max-width:92vw}
 #arOverlay .ov-step{font-size:1rem;font-weight:800}
+#arOverlay .ov-top.flash{animation:ovFlash .45s ease}
+@keyframes ovFlash{0%{background:#137547;transform:scale(1.06)}100%{background:rgba(10,18,26,.78);transform:scale(1)}}
+#arOverlay .ov-top.flash-err{animation:ovFlashErr .45s ease}
+@keyframes ovFlashErr{0%{background:#b42318;transform:scale(1.04)}100%{background:rgba(10,18,26,.78);transform:scale(1)}}
+#ovCheck{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%) scale(.6);font-size:96px;font-weight:900;color:#2dd4bf;text-shadow:0 4px 24px rgba(0,0,0,.55);opacity:0;pointer-events:none}
+#ovCheck.show{animation:ovCheckPop .55s ease}
+@keyframes ovCheckPop{0%{opacity:0;transform:translate(-50%,-50%) scale(.6)}35%{opacity:1;transform:translate(-50%,-50%) scale(1.15)}100%{opacity:0;transform:translate(-50%,-50%) scale(1)}}
 #arOverlay .ov-dist{color:#f5b301;font-weight:700;min-height:1.4em}
 #arOverlay .ov-reticle{align-self:center;width:10px;height:10px;background:#f5b301;border:2px solid rgba(255,255,255,.9);border-radius:50%;position:relative;opacity:.95}
 #arOverlay .ov-reticle::after{content:"";position:absolute;left:50%;top:50%;width:8px;height:8px;margin:-4px;background:#f5b301;border-radius:50%}
@@ -402,6 +409,7 @@ select{font:inherit;width:100%;min-height:52px;border:1px solid var(--line);bord
     
   </div>
   <div id="ovNames" style="display:none;flex-wrap:wrap;gap:8px;justify-content:center;pointer-events:auto;padding:0 6px"></div>
+   <div id="ovCheck" aria-hidden="true">✓</div>
    <div class="ov-reticle" aria-hidden="true"></div>
   <div class="ov-bottom">
     <button type="button" id="btnOvUndo">復原</button>
@@ -1973,6 +1981,30 @@ $("btnAngleCam").addEventListener("click",startAngleCamera);
 $("btnAngleCamBig").addEventListener("click",startAngleCamera);
 setInterval(updateAngleHUD,700);
 
+
+/* tap feedback: sound + vibration + visual flash */
+var fbCtx=null;
+function fb(ok,times){
+  try{if(navigator.vibrate)navigator.vibrate(ok?45:[70,40,70]);}catch(e){}
+  try{
+    if(!fbCtx)fbCtx=new (window.AudioContext||window.webkitAudioContext)();
+    if(fbCtx.state==="suspended")fbCtx.resume();
+    var n=times||1;
+    for(var i=0;i<n;i++){
+      var o=fbCtx.createOscillator(),g=fbCtx.createGain();
+      o.type="sine";o.frequency.value=ok?880:220;
+      var t=fbCtx.currentTime+i*0.14;
+      g.gain.setValueAtTime(0.18,t);
+      g.gain.exponentialRampToValueAtTime(0.001,t+0.12);
+      o.connect(g);g.connect(fbCtx.destination);o.start(t);o.stop(t+0.13);
+    }
+  }catch(e){}
+  var top=document.querySelector("#arOverlay .ov-top");
+  if(top){top.classList.remove("flash","flash-err");void top.offsetWidth;
+    top.classList.add(ok?"flash":"flash-err");}
+  if(ok){var c=$("ovCheck");if(c){c.classList.remove("show");void c.offsetWidth;c.classList.add("show");}}
+}
+
 /* ---------- AR mode (WebXR immersive-ar + hit-test) ---------- */
 var arSteps=[
   "撳地面角 1",
@@ -2071,13 +2103,15 @@ function arPlacePoint(){
   if(!ar.session||!ar.hitUsable||!ar.reticle||!ar.reticle.visible){
     var why=!ar.session?"AR session 未開":(!ar.hitUsable?"平面偵測未就緒，慢慢移動手機掃地面":"黃圈未貼實平面，移動手機等黃圈出現");
     var od=$("ovDist"); if(od)od.textContent=why;
+    fb(false);
     return;
   }
   ar.lastPlace=now;
   var pos=new THREE.Vector3().setFromMatrixPosition(ar.reticle.matrix);
-  if(ar.home){homePlace(pos);return;}
-  if(ar.obj){objPlace(pos);return;}
+  if(ar.home){if(ar.phase!=="name")fb(true);homePlace(pos);return;}
+  if(ar.obj){fb(true);objPlace(pos);return;}
   ar.points.push(pos);
+  fb(true);
   var isTop=ar.phase==="height";
   var sphere=new THREE.Mesh(
     new THREE.SphereGeometry(0.025,20,16),
@@ -2434,7 +2468,7 @@ function homeSaveRoom(name){
     twice+=a[0]*b[1]-b[0]*a[1];perim+=Math.hypot(b[0]-a[0],b[1]-a[1]);
   }
   homeData.rooms.push({name:name,pts:pts,areaM2:Math.abs(twice)/2,perimM:perim});
-  homeSave();renderHome();
+  homeSave();renderHome();fb(true,2);
   if(!homeData.heightCm){ar.phase="height";updateARUI();
     $("ovDist").textContent=name+" 已存。量埋全屋高度先";}
   else{homeClearCurrent();ar.phase="floor";updateARUI();
@@ -2591,7 +2625,7 @@ function objCompute(H){
   var name="物件"+(objData.length+1);
   objData.push({name:name,L:Math.round(L),W:Math.round(W),H:Math.round(H),
     areaM2:areaM2,volM3:areaM2*H/100,poly:poly});
-  objSave();renderObj();
+  objSave();renderObj();fb(true,2);
   setDims(L,W,H,"物件量度（AR）："+name,true,{areaM2:areaM2,poly:poly});
   objMsg(name+"：長 "+fmtBoth(L)+" × 闊 "+fmtBoth(W)+" × 高 "+fmtBoth(H)+
     "，佔地 "+areaM2.toFixed(2)+" m²，體積 "+(areaM2*H/100).toFixed(2)+
