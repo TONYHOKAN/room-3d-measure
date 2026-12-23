@@ -2205,6 +2205,7 @@ $("btnStartHome").addEventListener("click",function(){homePending=true;$("btnSta
 $("btnStartAR").addEventListener("click",function(){
   ar.home=homePending; homePending=false;
   ar.obj=objPending; objPending=false;
+  if(ar.obj)ar.phase="floor";
   if(ar.home)homeBegin();
   arMsg("");
   arDiag={attempts:[],configUsed:"",enabledFeatures:null,refAttempts:[],
@@ -2583,7 +2584,8 @@ renderHome();
 /* ---------- object sizing mode ---------- */
 var OBJ_KEY="room3d-objects-v1";
 var objData=[];
-try{var _o=JSON.parse(localStorage.getItem(OBJ_KEY)||"[]");if(Array.isArray(_o))objData=_o;}catch(e){}
+try{var _o=JSON.parse(localStorage.getItem(OBJ_KEY)||"[]");
+if(Array.isArray(_o))objData=_o.filter(function(o){return o&&isFinite(o.L)&&isFinite(o.W)&&isFinite(o.H)&&o.L>0&&o.W>0;});}catch(e){}
 function objSave(){try{localStorage.setItem(OBJ_KEY,JSON.stringify(objData));}catch(e){}}
 function objMsg(t,k){var m=$("objMsg");m.textContent=t||"";m.className="msg"+(t?" show "+(k||"info"):"");}
 function objStepText(n){
@@ -2592,6 +2594,7 @@ function objStepText(n){
 }
 function objPlace(pos){
   if(ar.phase==="obj-height"){
+    if(ar.points.length<3){ar.phase="floor";updateARUI();return;}
     var fy=ar.points.reduce(function(s,q){return s+q.y;},0)/ar.points.length;
     var H=Math.abs(pos.y-fy)*100;
     homeMarker(pos,0xf472b6);
