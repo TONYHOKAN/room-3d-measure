@@ -388,6 +388,13 @@ select{font:inherit;width:100%;min-height:52px;border:1px solid var(--line);bord
   </div>
   <p class="small">面積口徑：各房淨面積加總唔包牆身厚度；全屋外框估算係用最外圍尺寸計，兩個數都同登記（權狀）面積唔係同一回事。買大型傢俬前請用捲尺複核。</p>
  </section>
+<section class="panel" id="panel-obj" aria-labelledby="objH">
+  <h2 id="objH">物件量度（傢俬／大件）</h2>
+  <p class="small">開 AR 後順序撳物件底面角（最少 3 點：左前、右前、右後；唔規則形狀撳多點圍 footprint），撳「完成底面」再抬高鏡頭撳物件頂部量高。長闊用底面外框計，高度偵測弱啲，誤差大過長闊；細物件用相片模式加 A4 校準仲準。</p>
+  <button type="button" class="btn-primary" id="btnStartObj" style="margin-top:10px">開啟物件 AR 量度</button>
+  <div class="msg" id="objMsg" role="status"></div>
+  <ol class="points" id="objList"></ol>
+ </section>
 <div id="arOverlay" aria-hidden="true">
   <div class="ov-top">
     <div class="ov-step" id="ovStep">準備掃描…</div>
@@ -1976,7 +1983,7 @@ var arSteps=[
 ];
 var ar={session:null,renderer:null,scene:null,camera:null,reticle:null,
         hitSource:null,refSpace:null,refType:"",configLabel:"",hitUsable:false,
-        points:[],meshes:[],lines:[],lastPlace:0,ending:false,phase:"floor",home:false};
+        points:[],meshes:[],lines:[],lastPlace:0,ending:false,phase:"floor",home:false,obj:false};
 function arMsg(text,kind){
   var m=$("arMsg"); m.textContent=text||"";
   m.className="msg"+(text?" show "+(kind||"info"):"");
@@ -2012,19 +2019,20 @@ function updateARUI(){
   });
   $("ovStep").textContent=!ar.hitUsable&&ar.session
     ?"AR 已開，但平面偵測（hit-test）不可用，量唔到。撳「結束」改用角度量度模式。"
-    :(ar.home?homeStepText(n)
+    :(ar.obj?objStepText(n)
+      :(ar.home?homeStepText(n)
       :(ar.phase==="height"?"最後一點：抬高鏡頭撳牆頂／天花邊量高度"
-      :("地面角 "+(n+1)+"（已落 "+n+" 點"+(n>=3?"，夠就撳「完成地面」":"")+"）")));
+      :("地面角 "+(n+1)+"（已落 "+n+" 點"+(n>=3?"，夠就撳「完成地面」":"")+"）"))));
   var hc=$("btnHomeCheck");
   if(hc)hc.style.display=(ar.home&&ar.session&&ar.phase==="floor"&&n===0&&homeData.rooms.length&&homeData.anchor)?"":"none";
   var bf=$("btnFinishFloor");
   if(bf){bf.style.display=(ar.session&&ar.phase==="floor"&&n>=3)?"":"none";
-    bf.textContent=ar.home?("完成呢間（"+n+"角）"):("完成地面（"+n+"角）");}
+    bf.textContent=ar.home?("完成呢間（"+n+"角）"):(ar.obj?("完成底面（"+n+"點）"):("完成地面（"+n+"角）"));}
   $("ovDist").textContent=dists.length?("上一段距離："+fmtBoth(dists[dists.length-1]))
     :"黃圈貼實角位先撳「定呢一點」";
 }
 function arClearPoints(){
-  ar.points=[]; if(!ar.home)ar.phase="floor"; ar.ending=false;
+  ar.points=[]; if(!ar.home&&!ar.obj)ar.phase="floor"; ar.ending=false;
   if(ar.scene){
     ar.meshes.concat(ar.lines).forEach(function(m){ar.scene.remove(m);});
   }
@@ -2034,7 +2042,7 @@ function arClearPoints(){
 $("btnARUndo").addEventListener("click",function(){arUndo();});
 $("btnARReset").addEventListener("click",function(){arClearPoints();arMsg("");});
 function arUndo(){
-  if(ar.home&&ar.phase!=="floor")return;
+  if((ar.home||ar.obj)&&ar.phase!=="floor")return;
   if(ar.phase==="height"&&!ar.ending){
     ar.phase="floor";
     ar.lines.forEach(function(l){if(ar.scene)ar.scene.remove(l);});
@@ -2068,6 +2076,7 @@ function arPlacePoint(){
   ar.lastPlace=now;
   var pos=new THREE.Vector3().setFromMatrixPosition(ar.reticle.matrix);
   if(ar.home){homePlace(pos);return;}
+  if(ar.obj){objPlace(pos);return;}
   ar.points.push(pos);
   var isTop=ar.phase==="height";
   var sphere=new THREE.Mesh(
@@ -2124,7 +2133,8 @@ function arCleanup(){
   $("arOverlay").setAttribute("aria-hidden","true");
   $("btnStartAR").disabled=false;
   if(ar.renderer)ar.renderer.setAnimationLoop(null);
-  if(ar.home){ar.home=false;homeSessionEnded();}
+  if(ar.obj){ar.obj=false;objSessionEnded();}
+  else if(ar.home){ar.home=false;homeSessionEnded();}
   else if(ar.points.length===arSteps.length){
     $("resultPanel").scrollIntoView({behavior:"smooth",block:"start"});
   }else if(ar.points.length>0){
@@ -2155,10 +2165,12 @@ function arFail(err){
   renderARDiag();
   arCleanup();
 }
-var homePending=false;
+var homePending=false,objPending=false;
+$("btnStartObj").addEventListener("click",function(){objPending=true;$("btnStartAR").click();});
 $("btnStartHome").addEventListener("click",function(){homePending=true;$("btnStartAR").click();});
 $("btnStartAR").addEventListener("click",function(){
   ar.home=homePending; homePending=false;
+  ar.obj=objPending; objPending=false;
   if(ar.home)homeBegin();
   arMsg("");
   arDiag={attempts:[],configUsed:"",enabledFeatures:null,refAttempts:[],
@@ -2327,6 +2339,7 @@ $("btnPlace").addEventListener("pointerdown",function(e){e.preventDefault();arPl
 $("btnOvUndo").addEventListener("pointerdown",function(e){e.preventDefault();arUndo();});
 $("btnFinishFloor").addEventListener("pointerdown",function(e){e.preventDefault();
   if(ar.home){homeFinishRoom();return;}
+  if(ar.obj){objFinishBase();return;}
   if(ar.phase!=="floor"||ar.points.length<3)return;
   ar.phase="height";
   arAddLine(ar.points[ar.points.length-1],ar.points[0]);
@@ -2531,6 +2544,85 @@ $("btnHomePng").addEventListener("click",function(){
   a.download="全屋平面圖.png";a.href=$("homePlan").toDataURL("image/png");a.click();
 });
 renderHome();
+
+
+/* ---------- object sizing mode ---------- */
+var OBJ_KEY="room3d-objects-v1";
+var objData=[];
+try{var _o=JSON.parse(localStorage.getItem(OBJ_KEY)||"[]");if(Array.isArray(_o))objData=_o;}catch(e){}
+function objSave(){try{localStorage.setItem(OBJ_KEY,JSON.stringify(objData));}catch(e){}}
+function objMsg(t,k){var m=$("objMsg");m.textContent=t||"";m.className="msg"+(t?" show "+(k||"info"):"");}
+function objStepText(n){
+  if(ar.phase==="obj-height")return "抬高鏡頭，黃圈對準物件頂部撳「定呢一點」量高";
+  return "物件底面角 "+(n+1)+"（已落 "+n+" 點"+(n>=3?"，夠就撳「完成底面」":"，最少 3 點")+"）";
+}
+function objPlace(pos){
+  if(ar.phase==="obj-height"){
+    var fy=ar.points.reduce(function(s,q){return s+q.y;},0)/ar.points.length;
+    var H=Math.abs(pos.y-fy)*100;
+    homeMarker(pos,0xf472b6);
+    objCompute(H);
+    ar.ending=true;
+    setTimeout(function(){if(ar.session)ar.session.end().catch(function(){});},900);
+    return;
+  }
+  ar.points.push(pos);homeMarker(pos);
+  if(ar.points.length>1)arAddLine(ar.points[ar.points.length-2],pos);
+  updateARUI();
+}
+function objFinishBase(){
+  if(ar.phase!=="floor"||ar.points.length<3)return;
+  ar.phase="obj-height";
+  arAddLine(ar.points[ar.points.length-1],ar.points[0]);
+  updateARUI();
+}
+function objCompute(H){
+  var pts=ar.points.map(function(q){return [q.x,q.z];});
+  var twice=0,k;
+  for(k=0;k<pts.length;k++){var a=pts[k],b=pts[(k+1)%pts.length];twice+=a[0]*b[1]-b[0]*a[1];}
+  var areaM2=Math.abs(twice)/2;
+  var xs=pts.map(function(q){return q[0];}),zs=pts.map(function(q){return q[1];});
+  var L=(Math.max.apply(null,xs)-Math.min.apply(null,xs))*100;
+  var W=(Math.max.apply(null,zs)-Math.min.apply(null,zs))*100;
+  if(W>L){var t=L;L=W;W=t;}
+  var cx=(Math.max.apply(null,xs)+Math.min.apply(null,xs))/2;
+  var cz=(Math.max.apply(null,zs)+Math.min.apply(null,zs))/2;
+  var poly=pts.map(function(q){return [(q[0]-cx)*100,(q[1]-cz)*100];});
+  var name="物件"+(objData.length+1);
+  objData.push({name:name,L:Math.round(L),W:Math.round(W),H:Math.round(H),
+    areaM2:areaM2,volM3:areaM2*H/100,poly:poly});
+  objSave();renderObj();
+  setDims(L,W,H,"物件量度（AR）："+name,true,{areaM2:areaM2,poly:poly});
+  objMsg(name+"：長 "+fmtBoth(L)+" × 闊 "+fmtBoth(W)+" × 高 "+fmtBoth(H)+
+    "，佔地 "+areaM2.toFixed(2)+" m²，體積 "+(areaM2*H/100).toFixed(2)+
+    " m³。高度誤差較大，訂造／買展示盒前請用捲尺複核。","ok");
+}
+function objSessionEnded(){
+  renderObj();
+  if(objData.length)$("panel-obj").scrollIntoView({behavior:"smooth",block:"start"});
+}
+function renderObj(){
+  var list=$("objList");if(!list)return;list.innerHTML="";
+  objData.forEach(function(o,idx){
+    var li=document.createElement("li");
+    var inp=document.createElement("input");inp.value=o.name;inp.size=10;
+    inp.addEventListener("change",function(){o.name=inp.value;objSave();});
+    li.appendChild(inp);
+    var sp=document.createElement("span");
+    sp.textContent=" 長 "+o.L+" × 闊 "+o.W+" × 高 "+o.H+" cm・佔地 "+
+      o.areaM2.toFixed(2)+" m²・體積 "+o.volM3.toFixed(2)+" m³ ";
+    li.appendChild(sp);
+    var view=document.createElement("button");view.type="button";view.textContent="睇 3D";
+    view.addEventListener("click",function(){
+      setDims(o.L,o.W,o.H,"物件量度（AR）："+o.name,true,{areaM2:o.areaM2,poly:o.poly});
+      $("resultPanel").scrollIntoView({behavior:"smooth",block:"start"});});
+    li.appendChild(view);
+    var del=document.createElement("button");del.type="button";del.textContent="刪除";
+    del.addEventListener("click",function(){objData.splice(idx,1);objSave();renderObj();});
+    li.appendChild(del);list.appendChild(li);
+  });
+}
+renderObj();
 
 /* ---------- init ---------- */
 updateResults();
