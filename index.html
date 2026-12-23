@@ -2096,14 +2096,18 @@ function arPlacePoint(){
   if(ar.ending)return;
   var now=Date.now();
   if(now-ar.lastPlace<700)return;
-  if(!ar.session||!ar.hitUsable||!ar.reticle||!ar.reticle.visible){
+  var hitFresh=ar.reticle&&(ar.reticle.visible||
+    (ar.lastHitPos&&Date.now()-(ar.lastHitTime||0)<1500));
+  if(!ar.session||!ar.hitUsable||!hitFresh){
     var why=!ar.session?"AR session 未開":(!ar.hitUsable?"平面偵測未就緒，慢慢移動手機掃地面":"黃圈未貼實平面，移動手機等黃圈出現");
     var od=$("ovDist"); if(od)od.textContent=why;
     fb(false);
     return;
   }
   ar.lastPlace=now;
-  var pos=new THREE.Vector3().setFromMatrixPosition(ar.reticle.matrix);
+  var pos=ar.reticle.visible?
+    new THREE.Vector3().setFromMatrixPosition(ar.reticle.matrix):
+    ar.lastHitPos.clone();
   if(ar.home){if(ar.phase!=="name")fb(true);homePlace(pos);return;}
   if(ar.obj){fb(true);objPlace(pos);return;}
   ar.points.push(pos);
@@ -2236,11 +2240,11 @@ $("btnStartAR").addEventListener("click",function(){
     ar.camera=new THREE.PerspectiveCamera(70,window.innerWidth/window.innerHeight,0.01,50);
     ar.scene.add(new THREE.HemisphereLight(0xffffff,0x445566,1.2));
     var ring=new THREE.Mesh(
-      new THREE.RingGeometry(0.07,0.095,40).rotateX(-Math.PI/2),
+      new THREE.RingGeometry(0.038,0.052,40).rotateX(-Math.PI/2),
       new THREE.MeshBasicMaterial({color:0xf5b301,side:THREE.DoubleSide})
     );
     var dot=new THREE.Mesh(
-      new THREE.CircleGeometry(0.012,20).rotateX(-Math.PI/2),
+      new THREE.CircleGeometry(0.008,20).rotateX(-Math.PI/2),
       new THREE.MeshBasicMaterial({color:0xf5b301,side:THREE.DoubleSide})
     );
     ar.reticle=new THREE.Group();
@@ -2330,11 +2334,13 @@ $("btnStartAR").addEventListener("click",function(){
               if(pose){
                 ar.reticle.visible=true;
                 ar.reticle.matrix.fromArray(pose.transform.matrix);
+                ar.lastHitTime=Date.now();
+                ar.lastHitPos=new THREE.Vector3().setFromMatrixPosition(ar.reticle.matrix);
               }
-            }else{
+            }else if(Date.now()-(ar.lastHitTime||0)>1200){
               ar.reticle.visible=false;
             }
-          }else if(ar.reticle){
+          }else if(ar.reticle&&Date.now()-(ar.lastHitTime||0)>1200){
             ar.reticle.visible=false;
           }
           ar.renderer.render(ar.scene,ar.camera);
